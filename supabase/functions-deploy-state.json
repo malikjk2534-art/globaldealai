@@ -1,0 +1,13 @@
+{
+  "projectId": "73360589",
+  "functions": {
+    "ai-compare": {
+      "hasChanged": false,
+      "hash": "9f83cab840a61cf2c350128ba8fde5a800f3bbc5e9269c85d02d45421f1fe695"
+    },
+    "product-search": {
+      "hasChanged": false,
+      "hash": "b7c4d4753641c42b4c809d34e21e4ddd41f49c817b7d76d327a8cd3016fb7495"
+    }
+  }
+}

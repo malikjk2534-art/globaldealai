@@ -1,0 +1,7 @@
+project_id = "globaldeal-ai"
+
+[functions.product-search]
+verify_jwt = false
+
+[functions.ai-compare]
+verify_jwt = false
