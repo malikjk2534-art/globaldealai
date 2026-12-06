@@ -1,10 +1,20 @@
-import type { Category, Product, Settings, Store } from '@/types';
+import type { Category, Product, Settings } from '@/types';
 import { categoryDefaults, fallbackSpecs } from '@/data/deals';
+import { DEFAULT_AMAZON_TAG, isAmazonUrl, withAmazonTag } from '@/lib/amazon';
+import { parseMoney } from '@/lib/money';
 
 const RAPIDAPI_HOST = 'real-time-product-search.p.rapidapi.com';
 const LS_SETTINGS = 'gd_api_settings';
 const LS_CACHE = 'gd_search_cache_v1';
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const CACHE_TTL_MS = 15 * 60 * 1000;
+
+const COUNTRY_CURRENCY: Record<string, string> = {
+  us: '$',
+  uk: '£',
+  ca: 'CA$',
+  de: '€',
+  ae: 'AED ',
+};
 
 interface CacheEntry {
   products: Product[];
@@ -106,13 +116,26 @@ function toNum(v: unknown): number {
   return 0;
 }
 
+function friendlyStore(name: string, url: string): string {
+  const blob = `${name} ${url}`.toLowerCase();
+  if (blob.includes('amazon') || blob.includes('amzn.to')) return 'Amazon';
+  if (blob.includes('aliexpress')) return 'AliExpress';
+  if (blob.includes('ebay')) return 'eBay';
+  if (blob.includes('walmart')) return 'Walmart';
+  if (blob.includes('temu')) return 'Temu';
+  if (blob.includes('best buy') || blob.includes('bestbuy')) return 'Best Buy';
+  if (/\btarget\b/.test(blob)) return 'Target';
+  const cleaned = name.replace(/\.(com|co\.uk|ca|de|ae)$/i, '').trim();
+  return cleaned || 'Global Store';
+}
+
 function attachTags(url: string, store: string, s: Settings): string {
   if (!url) return url;
+  if (isAmazonUrl(url)) return withAmazonTag(url, s.amazon_tag.trim() || DEFAULT_AMAZON_TAG);
   try {
     const u = new URL(url);
     const key = store.toLowerCase();
-    if (key.includes('amazon') && s.amazon_tag) u.searchParams.set('tag', s.amazon_tag);
-    else if (key.includes('ebay') && s.ebay_camp_id) u.searchParams.set('campid', s.ebay_camp_id);
+    if (key.includes('ebay') && s.ebay_camp_id) u.searchParams.set('campid', s.ebay_camp_id);
     else if (key.includes('aliexpress') && s.aliexpress_tag) u.searchParams.set('aff_pid', s.aliexpress_tag);
     else if (key.includes('walmart') && s.walmart_tag) u.searchParams.set('aff', s.walmart_tag);
     else if (key.includes('temu') && s.temu_tag) u.searchParams.set('aff_id', s.temu_tag);
@@ -138,6 +161,8 @@ interface RawItem {
   source?: unknown;
   offer?: Record<string, unknown>;
   offers?: Record<string, unknown>[];
+  original_price?: unknown;
+  page_price?: unknown;
 }
 
 function pickPhoto(item: RawItem): string {
@@ -160,15 +185,16 @@ function pickOffer(item: RawItem): Record<string, unknown> {
   return item.offer ?? item.offers?.[0] ?? {};
 }
 
-function mapItem(item: RawItem, s: Settings): Product {
-  // Permissive mapping: render every returned item, filling gaps with
-  // sensible fallbacks instead of dropping the product.
+function mapItem(item: RawItem, s: Settings, country: string): Product {
   const title = item.product_title || item.title || 'Global Product';
   const offer = pickOffer(item);
-  const price = toNum(offer.price ?? item.typical_price_range?.[0] ?? item.price);
-  const store = String(offer.store_name ?? item.source ?? 'Global Store');
+  const fallbackCurrency = COUNTRY_CURRENCY[country] ?? '$';
+  const priceInfo = parseMoney(offer.price ?? item.typical_price_range?.[0] ?? item.price, fallbackCurrency);
+  const compare = parseMoney(offer.original_price ?? offer.page_price ?? item.typical_price_range?.[1], priceInfo.currency);
+  const price = priceInfo.amount || toNum(offer.price ?? item.typical_price_range?.[0] ?? item.price);
+  const store = friendlyStore(String(offer.store_name ?? item.source ?? ''), String(offer.offer_page_url ?? item.product_page_url ?? ''));
   const category = categorize(title);
-  const pagePrice = toNum(offer.page_price);
+  const pagePrice = compare.amount || toNum(offer.page_price);
   const buyUrl =
     String(offer.offer_page_url ?? '') ||
     item.product_page_url ||
@@ -181,8 +207,8 @@ function mapItem(item: RawItem, s: Settings): Product {
     gradient: categoryDefaults[category].gradient,
     price,
     originalPrice: pagePrice > price ? pagePrice : price,
-    currency: '$',
-    store: store as Store,
+    currency: priceInfo.currency,
+    store,
     category,
     rating: item.product_rating ?? 0,
     reviews: item.product_num_reviews ?? 0,
@@ -211,39 +237,70 @@ async function errorMessage(res: Response): Promise<string> {
   return body || `Product search API error (HTTP ${res.status}).`;
 }
 
-async function trySearch(path: string, query: string, s: Settings): Promise<Response> {
-  return fetch(
-    `https://${RAPIDAPI_HOST}${path}?q=${encodeURIComponent(query)}&country=us&language=en&limit=12`,
-    { headers: { 'x-rapidapi-key': s.rapidapi_key, 'x-rapidapi-host': RAPIDAPI_HOST } },
-  );
+async function trySearch(path: string, query: string, country: string, s: Settings): Promise<Response> {
+  const params = new URLSearchParams({
+    q: query,
+    language: 'en',
+    limit: '24',
+    sort_by: 'BEST_MATCH',
+    product_condition: 'ANY',
+  });
+  if (country) params.set('country', country);
+  return fetch(`https://${RAPIDAPI_HOST}${path}?${params}`, {
+    headers: { 'x-rapidapi-key': s.rapidapi_key, 'x-rapidapi-host': RAPIDAPI_HOST },
+  });
 }
 
-async function fetchFromRapidApi(query: string, s: Settings): Promise<Product[]> {
-  let res = await trySearch('/search-v2', query, s);
-  if (res.status === 404) {
-    res = await trySearch('/search', query, s);
+async function fetchFromRapidApi(query: string, s: Settings, country: string): Promise<Product[]> {
+  const countries = country ? [country] : ['us', 'uk', 'ca', 'de', 'ae'];
+  const groups: RawItem[][] = [];
+  let lastError = '';
+  for (const code of countries) {
+    let res = await trySearch('/search', query, code, s);
+    if (res.status === 404) res = await trySearch('/search-v2', query, code, s);
+    if (!res.ok) {
+      lastError = await errorMessage(res);
+      continue;
+    }
+    const json = (await res.json()) as
+      | { data?: { products?: RawItem[] } | RawItem[]; products?: RawItem[] }
+      | RawItem[];
+    groups.push(readList(json).map((item) => ({ ...item, __country: code }) as RawItem));
+    if (country) break;
   }
-  if (!res.ok) throw new Error(await errorMessage(res));
+  if (groups.every((g) => g.length === 0)) {
+    if (lastError) throw new Error(lastError);
+    return [];
+  }
+  const list = country ? groups[0] : interleave(groups, 24);
+  return list.map((item) => mapItem(item, s, (item as RawItem & { __country?: string }).__country || country || 'us'));
+}
 
-  const json = (await res.json()) as
-    | { data?: { products?: RawItem[] } | RawItem[]; products?: RawItem[] }
-    | RawItem[];
-  // Accept every shape: res.data?.products || res.data || res.products || []
-  let list: RawItem[];
-  if (Array.isArray(json)) {
-    list = json;
-  } else if (Array.isArray(json.data)) {
-    list = json.data;
-  } else if (Array.isArray(json.data?.products)) {
-    list = json.data.products;
-  } else if (Array.isArray(json.products)) {
-    list = json.products;
-  } else {
-    list = [];
+function readList(json: { data?: { products?: RawItem[] } | RawItem[]; products?: RawItem[] } | RawItem[]): RawItem[] {
+
+  if (Array.isArray(json)) return json;
+  if (Array.isArray(json.data)) return json.data;
+  if (Array.isArray(json.data?.products)) return json.data.products;
+  if (Array.isArray(json.products)) return json.products;
+  return [];
+}
+
+function interleave(groups: RawItem[][], cap: number): RawItem[] {
+  const out: RawItem[] = [];
+  const seen = new Set<string>();
+  const max = Math.max(0, ...groups.map((g) => g.length));
+  for (let i = 0; i < max && out.length < cap; i++) {
+    for (const group of groups) {
+      const item = group[i];
+      if (!item) continue;
+      const key = String(item.product_id ?? item.product_title ?? item.title ?? '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+      if (out.length >= cap) break;
+    }
   }
-  // Every item is rendered — no filtering, so this can no longer say
-  // "no purchasable results" while the API returned products.
-  return list.map((item) => mapItem(item, s));
+  return out;
 }
 
 /**
@@ -253,17 +310,19 @@ async function fetchFromRapidApi(query: string, s: Settings): Promise<Product[]>
 export async function searchWithCache(
   query: string,
   s: Settings,
+  country = 'us',
 ): Promise<{ products: Product[]; cached: boolean }> {
-  const cached = cacheGet(query);
+  const cacheKey = `${country || 'global'}|${query}`;
+  const cached = cacheGet(cacheKey);
   if (cached && cached.length > 0) {
     return { products: cached, cached: true };
   }
   if (!s.rapidapi_key) {
     throw new Error('No RapidAPI key saved. Add one in the CEO dashboard to enable live search.');
   }
-  const products = await fetchFromRapidApi(query, s);
+  const products = await fetchFromRapidApi(query, s, country);
   if (products.length > 0) {
-    cacheSet(query, products);
+    cacheSet(cacheKey, products);
   }
   return { products, cached: false };
 }

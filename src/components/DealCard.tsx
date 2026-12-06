@@ -3,13 +3,17 @@ import type { Product } from '@/types';
 import { discountPercent } from '@/lib/products';
 import ProductImage from '@/components/ProductImage';
 
-const storeBadgeStyles: Record<Product['store'], string> = {
-  Amazon: 'bg-amber-100 text-amber-800 ring-amber-600/20',
-  AliExpress: 'bg-orange-100 text-orange-800 ring-orange-600/20',
-  Temu: 'bg-rose-100 text-rose-800 ring-rose-600/20',
-  eBay: 'bg-sky-100 text-sky-800 ring-sky-600/20',
-  Walmart: 'bg-blue-100 text-blue-800 ring-blue-600/20',
-};
+function storeBadgeStyle(store: string): string {
+  const name = store.toLowerCase();
+  if (name.includes('amazon')) return 'bg-amber-100 text-amber-800 ring-amber-600/20';
+  if (name.includes('aliexpress')) return 'bg-orange-100 text-orange-800 ring-orange-600/20';
+  if (name.includes('temu')) return 'bg-rose-100 text-rose-800 ring-rose-600/20';
+  if (name.includes('ebay')) return 'bg-sky-100 text-sky-800 ring-sky-600/20';
+  if (name.includes('walmart')) return 'bg-blue-100 text-blue-800 ring-blue-600/20';
+  if (name.includes('target')) return 'bg-red-100 text-red-800 ring-red-600/20';
+  if (name.includes('best buy')) return 'bg-yellow-100 text-yellow-800 ring-yellow-600/20';
+  return 'bg-navy-50 text-navy-800 ring-navy-900/10';
+}
 
 interface DealCardProps {
   product: Product;
@@ -38,7 +42,7 @@ export default function DealCard({ product, onOpen }: DealCardProps) {
             {product.category}
           </p>
           <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${storeBadgeStyles[product.store]}`}
+            className={`max-w-[9rem] truncate rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${storeBadgeStyle(product.store)}`}
           >
             {product.store}
           </span>
@@ -71,15 +75,27 @@ export default function DealCard({ product, onOpen }: DealCardProps) {
             <span className="text-lg font-semibold text-navy-900">Check Deal</span>
           )}
         </div>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpen(product);
-          }}
-          className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all hover:bg-emerald-400 hover:shadow-lg hover:shadow-emerald-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-        >
-          Grab Deal
-        </button>
+        {product.url ? (
+          <a
+            href={product.url}
+            target="_blank"
+            rel="noopener noreferrer sponsored"
+            onClick={(e) => e.stopPropagation()}
+            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all hover:bg-emerald-400 hover:shadow-lg hover:shadow-emerald-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+          >
+            Grab Deal
+          </a>
+        ) : (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen(product);
+            }}
+            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all hover:bg-emerald-400 hover:shadow-lg hover:shadow-emerald-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+          >
+            Grab Deal
+          </button>
+        )}
       </div>
     </article>
   );

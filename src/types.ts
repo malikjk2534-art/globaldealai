@@ -1,4 +1,4 @@
-export type Store = 'Amazon' | 'AliExpress' | 'Temu' | 'eBay' | 'Walmart';
+export type Store = string;
 export type Category = 'Tech' | 'Fashion' | 'Home' | 'Gaming';
 export type SearchSource = 'demo' | 'rapidapi';
 

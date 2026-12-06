@@ -3,9 +3,9 @@ import type {
   CompareResponse,
   Product,
   SearchSource,
-  Store,
 } from '@/types';
-import { supabase } from '@/lib/supabase';
+import { ensureAmazonTag } from '@/lib/amazon';
+import { regionCountry, type RegionId } from '@/lib/regions';
 import { categoryDefaults, fallbackSpecs } from '@/data/deals';
 
 export { categoryDefaults, fallbackSpecs, demoCatalog, discountPercent } from '@/data/deals';
@@ -37,7 +37,7 @@ interface ApiProductShape {
 }
 
 function normalize(raw: ApiProductShape): Product {
-  const store = (raw.store ?? 'Amazon') as Store;
+  const store = raw.store?.trim() || 'Global Store';
   const category = categorize(raw.title ?? '');
   const price = raw.price ?? 0;
   const original =
@@ -53,20 +53,26 @@ function normalize(raw: ApiProductShape): Product {
     currency: raw.currency ?? '$',
     store,
     category,
-    rating: raw.rating ?? 4.3,
+    rating: raw.rating ?? 0,
     reviews: raw.reviews ?? 0,
     specs: Object.keys(raw.specs ?? {}).length ? raw.specs! : fallbackSpecs[category],
     description: raw.description ?? '',
-    url: raw.url ?? '',
-    trendingScore: 50 + Math.round((raw.rating ?? 4.3) * 10),
+    url: ensureAmazonTag(raw.url ?? ''),
+    trendingScore: 50 + Math.round((raw.rating ?? 4) * 10),
     addedAt: new Date().toISOString().slice(0, 10),
   };
 }
 
 export function normalizeAll(raw: ApiProductShape[]): Product[] {
-  return raw
-    .filter((p) => p.title && typeof p.price === 'number')
-    .map(normalize);
+  return raw.filter((p) => p.title).map(normalize);
+}
+
+export interface LiveSearchResult {
+  ok: boolean;
+  source: SearchSource;
+  products: Product[];
+  error: string;
+  configured: boolean;
 }
 
 function functionUrl(name: string, params = ''): string {
@@ -80,24 +86,66 @@ function authHeaders(): Record<string, string> {
   };
 }
 
-export async function searchProducts(
-  query: string,
-): Promise<{ source: SearchSource; products: Product[] }> {
+export async function searchProducts(query: string, region: RegionId): Promise<LiveSearchResult> {
+  const country = regionCountry(region);
+  const params = new URLSearchParams({ q: query });
+  if (country) params.set('country', country);
+  let res: Response;
   try {
-    const res = await fetch(functionUrl('product-search', `?q=${encodeURIComponent(query)}`), {
-      headers: authHeaders(),
-    });
-    if (!res.ok) throw new Error(`Request failed (${res.status})`);
-    const json = (await res.json()) as { source?: SearchSource; results?: ApiProductShape[] };
-    if (!Array.isArray(json.results)) throw new Error('Unexpected response shape');
-    const products = normalizeAll(json.results);
-    if (json.source === 'rapidapi' && products.length > 0) {
-      return { source: 'rapidapi', products };
-    }
-    return { source: 'demo', products: [] };
+    res = await fetch(functionUrl('product-search', `?${params}`), { headers: authHeaders() });
   } catch {
-    return { source: 'demo', products: [] };
+    return {
+      ok: false,
+      source: 'demo',
+      products: [],
+      error: 'Could not reach product search.',
+      configured: false,
+    };
   }
+  if (res.status === 404) {
+    return {
+      ok: false,
+      source: 'demo',
+      products: [],
+      error: 'Product search is not available yet.',
+      configured: false,
+    };
+  }
+  let json: {
+    source?: SearchSource;
+    results?: ApiProductShape[];
+    error?: string;
+    configured?: boolean;
+  };
+  try {
+    json = await res.json();
+  } catch {
+    return {
+      ok: false,
+      source: 'demo',
+      products: [],
+      error: `Product search failed (${res.status}).`,
+      configured: false,
+    };
+  }
+  const products = normalizeAll(Array.isArray(json.results) ? json.results : []);
+  const configured = json.configured ?? json.source === 'rapidapi';
+  if (!res.ok) {
+    return {
+      ok: true,
+      source: 'demo',
+      products: [],
+      error: json.error || `Product search failed (${res.status}).`,
+      configured,
+    };
+  }
+  return {
+    ok: true,
+    source: json.source === 'rapidapi' ? 'rapidapi' : 'demo',
+    products,
+    error: json.error ?? '',
+    configured,
+  };
 }
 
 export async function compareProduct(p: Product): Promise<CompareResponse> {

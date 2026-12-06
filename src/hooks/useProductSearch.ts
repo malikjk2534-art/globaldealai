@@ -1,113 +1,146 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { demoCatalog } from '@/lib/products';
-import { loadApiSettings, searchWithCache, cacheGet } from '@/lib/rapidapi';
-import type { Product } from '@/types';
+import { demoCatalog, searchProducts } from '@/lib/products';
+import { cacheGet, cacheSet, loadApiSettings, searchWithCache } from '@/lib/rapidapi';
+import { CATEGORY_QUERIES, regionCountry, type RegionId } from '@/lib/regions';
+import type { Category, Product } from '@/types';
 
-const DEFAULT_TRENDING_QUERY = 'best deals gadgets';
+export type CategoryFilter = 'All' | Category;
 
-// Silently warmed on initial load so switching categories feels instant.
-const PREFETCH_QUERIES = ['Tech gadgets', 'Fashion sneakers', 'Home kitchen deals', 'Gaming accessories'] as const;
+const TRENDING_QUERY = 'best deals';
+
+function resolvedQuery(query: string, category: CategoryFilter): string | null {
+  const trimmed = query.trim();
+  if (category !== 'All' && (trimmed === '' || trimmed === category)) {
+    return CATEGORY_QUERIES[category];
+  }
+  if (!trimmed) return TRENDING_QUERY;
+  if (trimmed.length < 2) return null;
+  return trimmed;
+}
 
 export function useProductSearch() {
-  const [query, setQuery] = useState('');
-  const [products, setProducts] = useState<Product[]>(demoCatalog);
+  const [query, setQueryState] = useState('');
+  const [category, setCategory] = useState<CategoryFilter>('All');
+  const [region, setRegionState] = useState<RegionId>('US');
+  const [products, setProducts] = useState<Product[]>([]);
   const [source, setSource] = useState<'demo' | 'rapidapi'>('demo');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [hasLiveKey, setHasLiveKey] = useState(() => !!loadApiSettings().rapidapi_key);
-  const prefetched = useRef(new Set<string>());
+  const [hasLiveKey, setHasLiveKey] = useState(false);
+  const requestId = useRef(0);
+  const immediate = useRef(true);
+  const [nonce, setNonce] = useState(0);
 
-  const applyResults = useCallback((found: Product[], cached: boolean) => {
-    setProducts(found);
-    setSource(cached ? 'rapidapi' : 'rapidapi');
-  }, []);
-
-  const runSearch = useCallback(
-    async (q: string) => {
-      const settings = loadApiSettings();
-      setHasLiveKey(!!settings.rapidapi_key);
-      if (!settings.rapidapi_key) {
-        setProducts(demoCatalog);
-        setSource('demo');
-        setError('');
-        return;
-      }
-      // Instant path: results cached within 24h render with zero API delay.
-      const cached = cacheGet(q);
-      if (cached && cached.length > 0) {
-        applyResults(cached, true);
-        setError('');
-        return;
-      }
-      setLoading(true);
-      setError('');
-      try {
-        const { products: found, cached: wasCached } = await searchWithCache(q, settings);
-        applyResults(found, wasCached);
-      } catch (e) {
-        setProducts(demoCatalog);
-        setSource('demo');
-        setError(e instanceof Error ? e.message : 'Product search failed for an unknown reason.');
-      } finally {
-        setLoading(false);
-      }
-    },
-    [applyResults],
-  );
-
-  // On first load: try live trending (cache-first), then silently prefetch categories.
-  useEffect(() => {
-    const settings = loadApiSettings();
-    if (!settings.rapidapi_key) return;
-    let cancelled = false;
-
-    const prefetch = (q: string) => {
-      if (prefetched.current.has(q.toLowerCase())) return Promise.resolve();
-      prefetched.current.add(q.toLowerCase());
-      return searchWithCache(q, settings)
-        .then(({ products: found }) => {
-          if (!cancelled && found.length > 0 && q === DEFAULT_TRENDING_QUERY) {
-            setProducts(found);
-            setSource('rapidapi');
-          }
-        })
-        .catch(() => {
-          prefetched.current.delete(q.toLowerCase());
-        });
-    };
-
-    // Trending results populate the grid first...
-    prefetch(DEFAULT_TRENDING_QUERY).finally(() => {
-      if (cancelled) return;
+  const execute = useCallback(async (q: string, cat: CategoryFilter, reg: RegionId) => {
+    const searchQ = resolvedQuery(q, cat);
+    const id = ++requestId.current;
+    if (!searchQ) {
       setLoading(false);
-      // ...then remaining categories are warmed silently in the background.
-      PREFETCH_QUERIES.forEach((q) => void prefetch(q));
-    });
+      return;
+    }
+    const country = regionCountry(reg);
+    const cacheKey = `${country || 'global'}|${searchQ}`;
+    const cached = cacheGet(cacheKey);
+    if (cached && cached.length > 0) {
+      if (id !== requestId.current) return;
+      setProducts(cached);
+      setSource('rapidapi');
+      setHasLiveKey(true);
+      setError('');
+      setLoading(false);
+      return;
+    }
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Explicit search: Enter key or Search button press. Never fires on typing.
-  const submitSearch = useCallback(
-    (q: string) => {
-      const trimmed = q.trim();
-      if (trimmed.length === 0) {
-        setProducts(demoCatalog);
-        setSource('demo');
-        setError('');
+    setLoading(true);
+    setError('');
+    try {
+      let result = await searchProducts(searchQ, reg);
+      if (!result.ok) {
+        const settings = loadApiSettings();
+        if (settings.rapidapi_key) {
+          const local = await searchWithCache(searchQ, settings, country);
+          result = {
+            ok: true,
+            source: 'rapidapi',
+            products: local.products,
+            error: '',
+            configured: true,
+          };
+        }
+      }
+      if (id !== requestId.current) return;
+      if (result.source === 'rapidapi') {
+        if (result.products.length > 0) cacheSet(cacheKey, result.products);
+        setProducts(result.products);
+        setSource('rapidapi');
+        setHasLiveKey(true);
+        setError(result.error);
         return;
       }
-      void runSearch(trimmed);
-    },
-    [runSearch],
-  );
+      if (result.error) {
+        setHasLiveKey(result.configured);
+        setError(result.error);
+        setProducts((prev) => (prev.length > 0 ? prev : demoCatalog));
+        return;
+      }
+      setHasLiveKey(false);
+      setProducts(demoCatalog);
+      setSource('demo');
+      setError('');
+    } catch (e) {
+      if (id !== requestId.current) return;
+      setError(e instanceof Error ? e.message : 'Product search failed.');
+      setProducts((prev) => (prev.length > 0 ? prev : demoCatalog));
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const delay = immediate.current ? 0 : 450;
+    immediate.current = false;
+    const timer = window.setTimeout(() => {
+      void execute(query, category, region);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [query, category, region, nonce, execute]);
+
+  const setQuery = useCallback((q: string) => {
+    setQueryState(q);
+    setCategory('All');
+  }, []);
+
+  const selectCategory = useCallback((cat: CategoryFilter) => {
+    immediate.current = true;
+    setNonce((n) => n + 1);
+    setCategory(cat);
+    setQueryState(cat === 'All' ? '' : cat);
+  }, []);
+
+  const setRegion = useCallback((next: RegionId) => {
+    immediate.current = true;
+    setRegionState(next);
+  }, []);
+
+  const submitSearch = useCallback((q: string) => {
+    immediate.current = true;
+    setNonce((n) => n + 1);
+    const trimmed = q.trim();
+    setCategory((current) => {
+      if (current !== 'All' && (trimmed === '' || trimmed === current)) return current;
+      return 'All';
+    });
+    setQueryState(trimmed);
+  }, []);
 
   return {
     query,
     setQuery,
     submitSearch,
+    category,
+    selectCategory,
+    region,
+    setRegion,
     products,
     source,
     loading,
