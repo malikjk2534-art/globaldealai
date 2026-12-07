@@ -317,3 +317,4 @@ export async function searchProducts(query: string, s: Settings, country = ''): 
   if (products.length > 0) cacheSet(cacheKey, products);
   return products;
 }
+export const searchWithCache = searchProducts;
