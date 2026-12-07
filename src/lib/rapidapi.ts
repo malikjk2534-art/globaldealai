@@ -292,3 +292,29 @@ async function fetchFromRapidApi(query: string, s: Settings, country: string): P
       if (country && country !== 'global') break;
     }
   }
+    if (groups.length === 0 && lastError) {
+    throw new Error(lastError);
+  }
+  const merged = groups.flat();
+  const seen = new Set<string>();
+  const unique: RawItem[] = [];
+  for (const item of merged) {
+    const id = String(item.product_id ?? item.asin ?? item.product_title ?? Math.random());
+    if (!seen.has(id)) {
+      seen.add(id);
+      unique.push(item);
+    }
+  }
+  return unique.map((item, idx) => mapItem(item, s, countries[idx % countries.length] ?? 'us'));
+}
+
+export async function searchProducts(query: string, s: Settings, country = ''): Promise<Product[]> {
+  const key = s.rapidapi_key.trim();
+  if (!key) throw new Error('Missing RapidAPI Key — check the key saved in the CEO dashboard.');
+  const cacheKey = `${country || 'global'}:${query}`;
+  const cached = cacheGet(cacheKey);
+  if (cached && cached.length > 0) return cached;
+  const products = await fetchFromRapidApi(query, s, country);
+  if (products.length > 0) cacheSet(cacheKey, products);
+  return products;
+}
