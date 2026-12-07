@@ -3,7 +3,7 @@ import { categoryDefaults, fallbackSpecs } from '@/data/deals';
 import { DEFAULT_AMAZON_TAG, isAmazonUrl, withAmazonTag } from '@/lib/amazon';
 import { parseMoney } from '@/lib/money';
 
-const RAPIDAPI_HOST = 'https://rapidapi.com';
+const RAPIDAPI_HOST = 'real-time-product-search.p.rapidapi.com';
 const LS_SETTINGS = 'gd_api_settings';
 const LS_CACHE = 'gd_search_cache_v1';
 const CACHE_TTL_MS = 15 * 60 * 1000;
