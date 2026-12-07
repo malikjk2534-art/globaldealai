@@ -305,8 +305,8 @@ async function fetchFromRapidApi(query: string, s: Settings, country: string): P
     }
   }
   return unique.map((item, idx) => mapItem(item, s, countries[idx % countries.length] ?? 'us'));
+  }
 }
-
 export async function searchProducts(query: string, s: Settings, country = ''): Promise<Product[]> {
   const key = s.rapidapi_key.trim();
   if (!key) throw new Error('Missing RapidAPI Key — check the key saved in the CEO dashboard.');
