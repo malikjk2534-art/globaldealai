@@ -291,7 +291,6 @@ async function fetchFromRapidApi(query: string, s: Settings, country: string): P
       groups.push(list);
       if (country && country !== 'global') break;
     }
-  }
     if (groups.length === 0 && lastError) {
     throw new Error(lastError);
   }
