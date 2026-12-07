@@ -3,7 +3,7 @@ import { categoryDefaults, fallbackSpecs } from '@/data/deals';
 import { DEFAULT_AMAZON_TAG, isAmazonUrl, withAmazonTag } from '@/lib/amazon';
 import { parseMoney } from '@/lib/money';
 
-const RAPIDAPI_HOST = 'real-time-product-search.p.rapidapi.com';
+const RAPIDAPI_HOST = 'https://rapidapi.com';
 const LS_SETTINGS = 'gd_api_settings';
 const LS_CACHE = 'gd_search_cache_v1';
 const CACHE_TTL_MS = 15 * 60 * 1000;
@@ -46,7 +46,7 @@ function writeCache(cache: CacheMap): void {
       .slice(-60);
     localStorage.setItem(LS_CACHE, JSON.stringify(Object.fromEntries(fresh)));
   } catch {
-    // storage full or unavailable — caching is best-effort
+    // storage full or unavailable
   }
 }
 
@@ -79,7 +79,7 @@ export function loadApiSettings(): Settings {
       };
     }
   } catch {
-    // corrupted storage — treat as empty
+    // corrupted storage
   }
   return {
     rapidapi_key: '',
@@ -178,7 +178,7 @@ function pickPhoto(item: RawItem): string {
 }
 
 function googleShoppingUrl(title: string): string {
-  return `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(title || 'deal')}`;
+  return `https://google.com{encodeURIComponent(title || 'deal')}`;
 }
 
 function pickOffer(item: RawItem): Record<string, unknown> {
@@ -245,14 +245,37 @@ async function trySearch(path: string, query: string, country: string, s: Settin
     sort_by: 'BEST_MATCH',
     product_condition: 'ANY',
   });
-  if (country) params.set('country', country);
+  if (country && country !== 'global') {
+    params.set('country', country);
+  }
   return fetch(`https://${RAPIDAPI_HOST}${path}?${params}`, {
-    headers: { 'x-rapidapi-key': s.rapidapi_key, 'x-rapidapi-host': RAPIDAPI_HOST },
+    headers: {
+      'x-rapidapi-key': s.rapidapi_key.trim(),
+      'x-rapidapi-host': RAPIDAPI_HOST,
+    },
   });
 }
 
+function extractItems(payload: unknown): RawItem[] {
+  if (Array.isArray(payload)) return payload as RawItem[];
+  if (!payload || typeof payload !== 'object') return [];
+  const obj = payload as Record<string, unknown>;
+  const data = obj.data;
+  if (Array.isArray(data)) return data as RawItem[];
+  if (data && typeof data === 'object') {
+    const d = data as Record<string, unknown>;
+    if (Array.isArray(d.products)) return d.products as RawItem[];
+    if (Array.isArray(d.items)) return d.items as RawItem[];
+    if (Array.isArray(d.results)) return d.results as RawItem[];
+  }
+  if (Array.isArray(obj.products)) return obj.products as RawItem[];
+  if (Array.isArray(obj.items)) return obj.items as RawItem[];
+  if (Array.isArray(obj.results)) return obj.results as RawItem[];
+  return [];
+}
+
 async function fetchFromRapidApi(query: string, s: Settings, country: string): Promise<Product[]> {
-  const countries = country ? [country] : ['us', 'uk', 'ca', 'de', 'ae'];
+  const countries = country && country !== 'global' ? [country] : ['us', 'uk', 'ca', 'de', 'ae'];
   const groups: RawItem[][] = [];
   let lastError = '';
   for (const code of countries) {
@@ -262,69 +285,10 @@ async function fetchFromRapidApi(query: string, s: Settings, country: string): P
       lastError = await errorMessage(res);
       continue;
     }
-    const json = (await res.json()) as
-      | { data?: { products?: RawItem[] } | RawItem[]; products?: RawItem[] }
-      | RawItem[];
-    groups.push(readList(json).map((item) => ({ ...item, __country: code }) as RawItem));
-    if (country) break;
-  }
-  if (groups.every((g) => g.length === 0)) {
-    if (lastError) throw new Error(lastError);
-    return [];
-  }
-  const list = country ? groups[0] : interleave(groups, 24);
-  return list.map((item) => mapItem(item, s, (item as RawItem & { __country?: string }).__country || country || 'us'));
-}
-
-function readList(json: { data?: { products?: RawItem[] } | RawItem[]; products?: RawItem[] } | RawItem[]): RawItem[] {
-
-  if (Array.isArray(json)) return json;
-  if (Array.isArray(json.data)) return json.data;
-  if (Array.isArray(json.data?.products)) return json.data.products;
-  if (Array.isArray(json.products)) return json.products;
-  return [];
-}
-
-function interleave(groups: RawItem[][], cap: number): RawItem[] {
-  const out: RawItem[] = [];
-  const seen = new Set<string>();
-  const max = Math.max(0, ...groups.map((g) => g.length));
-  for (let i = 0; i < max && out.length < cap; i++) {
-    for (const group of groups) {
-      const item = group[i];
-      if (!item) continue;
-      const key = String(item.product_id ?? item.product_title ?? item.title ?? '').toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push(item);
-      if (out.length >= cap) break;
+    const payload: unknown = await res.json();
+    const list = extractItems(payload);
+    if (list.length > 0) {
+      groups.push(list);
+      if (country && country !== 'global') break;
     }
   }
-  return out;
-}
-
-/**
- * Search with a 24-hour localStorage cache.
- * Returns { cached: true } instantly when the query was fetched before.
- */
-export async function searchWithCache(
-  query: string,
-  s: Settings,
-  country = 'us',
-): Promise<{ products: Product[]; cached: boolean }> {
-  const cacheKey = `${country || 'global'}|${query}`;
-  const cached = cacheGet(cacheKey);
-  if (cached && cached.length > 0) {
-    return { products: cached, cached: true };
-  }
-  if (!s.rapidapi_key) {
-    throw new Error('No RapidAPI key saved. Add one in the CEO dashboard to enable live search.');
-  }
-  const products = await fetchFromRapidApi(query, s, country);
-  if (products.length > 0) {
-    cacheSet(cacheKey, products);
-  }
-  return { products, cached: false };
-}
-
-export { CACHE_TTL_MS };
