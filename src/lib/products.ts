@@ -76,15 +76,19 @@ export interface LiveSearchResult {
 }
 
 function functionUrl(name: string, params = ''): string {
-  return `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${name}${params}`;
+  const query = params ? (params.startsWith('?') ? params : `?${params}`) : '';
+  return `https://ywpncfdqqqcakyovcxfz.supabase.co/functions/v1/${name}${query}`;
 }
 
 function authHeaders(): Record<string, string> {
+  const key = 'sb_publishable_iqhECk3GyqIT0QfzzlA6cg_mksQZ6iG';
   return {
-    Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+    Authorization: `Bearer ${key}`,
+    apikey: key,
     'Content-Type': 'application/json',
   };
 }
+
 
 export async function searchProducts(query: string, region: RegionId): Promise<LiveSearchResult> {
   const country = regionCountry(region);
