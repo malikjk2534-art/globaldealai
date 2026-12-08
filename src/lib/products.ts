@@ -81,7 +81,7 @@ function functionUrl(name: string, params = ''): string {
 }
 
 function authHeaders(): Record<string, string> {
-  const key = 'sb_publishable_iqhECk3GyqIT0QfzzlA6cg_mksQZ6iG';
+  const key = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl3cG5jZmRxcXFjYWt5b3ZjeGZ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1Mjc4NjYsImV4cCI6MjExMjEwMzg2Nn0.2S6I_jCIo0lwig14VgKN6ZtSO3KeZKpns19yU8eHAXs
   return {
     Authorization: `Bearer ${key}`,
     apikey: key,
