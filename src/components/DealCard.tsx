@@ -77,7 +77,7 @@ export default function DealCard({ product, onOpen }: DealCardProps) {
         </div>
         {product.url ? (
           <a
-            href={product.url}
+href={product.store.toLowerCase().includes('aliexpress') ? 'https://aliexpress.com/wholesale?SearchText=' + encodeURIComponent(product.title) + '&aff_fcid=default' : 'https://amazon.com/s?k=' + encodeURIComponent(product.title) + '&tag=globaldeala0c-20'}
             target="_blank"
             rel="noopener noreferrer sponsored"
             onClick={(e) => e.stopPropagation()}
