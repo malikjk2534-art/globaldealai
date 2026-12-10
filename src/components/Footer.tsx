@@ -205,12 +205,19 @@ export default function Footer({ onSecretTrigger }: FooterProps) {
           you. Product prices and availability are accurate as of the time
           shown and are subject to change.
         </p>
-        <p
-          onClick={handleCopyrightClick}
-          className="mt-4 cursor-default select-none text-xs text-white/40"
-        >
-          &copy; {new Date().getFullYear()} GlobalDeal AI. All rights reserved.
-        </p>
+        <div
+  onClick={handleCopyrightClick}
+  className="mt-4 flex flex-wrap items-center justify-between gap-3 cursor-default select-none text-xs text-white/40"
+>
+  <p>&copy; {new Date().getFullYear()} GlobalDeal AI. All rights reserved.</p>
+  <div className="flex items-center gap-2 text-white/70">
+    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/20 font-bold text-emerald-400 border border-emerald-500/30">
+      MM
+    </span>
+    <span>Created &amp; Managed by <strong className="text-white font-medium">Malik Munsif</strong></span>
+  </div>
+</div>
+
       </div>
 
       <Modal
