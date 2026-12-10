@@ -232,7 +232,7 @@ export default function ProductDrawer({ product, onClose }: ProductDrawerProps) 
           )}
 
           <a
-            href={bestUrl || undefined}
+href={(bestStore || product.store).toLowerCase().includes('aliexpress') ? 'https://aliexpress.com/wholesale?SearchText=' + encodeURIComponent(product.title) + '&aff_fcid=default' : 'https://amazon.com/s?k=' + encodeURIComponent(product.title) + '&tag=globaldeala0c-20'}
             target="_blank"
             rel="noopener noreferrer sponsored"
             className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-semibold text-white shadow-lg transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${
